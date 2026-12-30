@@ -1865,6 +1865,16 @@ int SessionAlsaCompress::setParameters(Stream *s __unused, int tagId, uint32_t p
     PAL_DBG(LOG_TAG, "Enter");
 
     switch (param_id) {
+        case PAL_PARAM_ID_MODULE_CONFIG:
+        {
+            if (param_payload != nullptr && param_payload->payload_size > 0) {
+                status = SessionAlsaUtils::setMixerParameter(mixer, device,
+                                                             param_payload->payload,
+                                                             param_payload->payload_size);
+                PAL_INFO(LOG_TAG, "mixer set module config status=%d\n", status);
+            }
+            return status;
+        }
         case PAL_PARAM_ID_DEVICE_ROTATION:
         {
             pal_param_device_rotation_t *rotation =

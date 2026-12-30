@@ -35,6 +35,7 @@
 #ifndef RESOURCE_MANAGER_H
 #define RESOURCE_MANAGER_H
 #include <algorithm>
+#include <atomic>
 #include <vector>
 #include <memory>
 #include <iostream>
@@ -416,6 +417,7 @@ private:
 
     int handleScreenStatusChange(pal_param_screen_state_t screen_state);
     int handleDeviceRotationChange(pal_param_device_rotation_t rotation_type);
+    int handleAdspDolbyBypassChange(bool bypass);
     int handleDeviceConnectionChange(pal_param_device_connection_t connection_state);
     int32_t streamDevDisconnect(std::vector <std::tuple<Stream *, uint32_t>> streamDevDisconnectList);
     int32_t streamDevConnect(std::vector <std::tuple<Stream *, struct pal_device *>> streamDevConnectList);
@@ -575,6 +577,9 @@ public:
     static bool isContextManagerEnabled;
     static bool isDualMonoEnabled;
     static bool isUHQAEnabled;
+    static constexpr size_t kAdspDolbyEnablePayloadSize = 24;
+    static std::atomic<bool> isAdspDolbyBypassed;
+    static void buildAdspDolbyEnablePayload(pal_param_payload *out, bool enable);
     static bool isSignalHandlerEnabled;
     static bool isDummyDevEnabled;
     /* Variable to store which speaker side is being used for call audio.

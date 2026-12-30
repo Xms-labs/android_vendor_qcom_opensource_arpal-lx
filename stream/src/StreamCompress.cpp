@@ -480,6 +480,20 @@ int32_t StreamCompress::start()
             PAL_VERBOSE(LOG_TAG, "session start successful");
             rm->unlockGraph();
 
+            if (ResourceManager::isAdspDolbyBypassed.load(std::memory_order_acquire) &&
+                session != nullptr) {
+                for (size_t i = 0; i < mDevices.size(); i++) {
+                    if (mDevices[i]->getSndDeviceId() == PAL_DEVICE_OUT_SPEAKER) {
+                        alignas(pal_param_payload) uint8_t buf[sizeof(pal_param_payload) +
+                                ResourceManager::kAdspDolbyEnablePayloadSize]{};
+                        auto *adspPayload = reinterpret_cast<pal_param_payload *>(buf);
+                        ResourceManager::buildAdspDolbyEnablePayload(adspPayload, false);
+                        session->setParameters(this, 0, PAL_PARAM_ID_MODULE_CONFIG, adspPayload);
+                        break;
+                    }
+                }
+            }
+
             if (a2dpSuspend) {
                 PAL_DBG(LOG_TAG, "mute the stream on speaker");
                 if (!a2dpMuted) {

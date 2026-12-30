@@ -503,6 +503,7 @@ int ResourceManager::spQuickCalTime;
 bool ResourceManager::isGaplessEnabled = false;
 bool ResourceManager::isDualMonoEnabled = false;
 bool ResourceManager::isUHQAEnabled = false;
+std::atomic<bool> ResourceManager::isAdspDolbyBypassed{false};
 bool ResourceManager::isContextManagerEnabled = false;
 bool ResourceManager::isVIRecordStarted;
 bool ResourceManager::lpi_logging_ = false;
@@ -8756,6 +8757,23 @@ int ResourceManager::setParameter(uint32_t param_id, void *param_payload,
             }
         }
         break;
+        case PAL_PARAM_ID_ADSP_DOLBY_BYPASS:
+        {
+            if (payload_size == sizeof(uint32_t) && param_payload != nullptr) {
+                bool bypass = (*(static_cast<uint32_t *>(param_payload)) != 0);
+                PAL_INFO(LOG_TAG, "ADSP Dolby speaker bypass: %d", bypass);
+                isAdspDolbyBypassed.store(bypass, std::memory_order_release);
+                mResourceManagerMutex.unlock();
+                mActiveStreamMutex.lock();
+                status = handleAdspDolbyBypassChange(bypass);
+                mActiveStreamMutex.unlock();
+                mResourceManagerMutex.lock();
+            } else {
+                PAL_ERR(LOG_TAG, "Incorrect size for ADSP Dolby bypass: %zu", payload_size);
+                status = -EINVAL;
+            }
+        }
+        break;
         case PAL_PARAM_ID_DEVICE_ROTATION:
         {
             pal_param_device_rotation_t* param_device_rot =
@@ -9743,6 +9761,62 @@ int ResourceManager::handleDeviceRotationChange (pal_param_device_rotation_t
     }
 error :
     PAL_INFO(LOG_TAG, "Exiting handleDeviceRotationChange, status %d", status);
+    return status;
+}
+
+void ResourceManager::buildAdspDolbyEnablePayload(pal_param_payload *out, bool enable)
+{
+    struct adsp_dolby_enable_param {
+        uint32_t module_instance_id;
+        uint32_t param_id;
+        uint32_t error_code;
+        uint32_t param_size;
+        uint32_t enable;
+        uint32_t pad;
+    };
+    static_assert(sizeof(adsp_dolby_enable_param) == kAdspDolbyEnablePayloadSize,
+                  "ADSP Dolby enable payload must be 24 bytes (8-byte aligned)");
+    const adsp_dolby_enable_param param{
+        .module_instance_id = 0x00004297u, // Dolby speaker module in subgraph 0xB0000008
+        .param_id = 0x00010904u,           // DOLBY_ENABLE
+        .error_code = 0u,
+        .param_size = sizeof(uint32_t),
+        .enable = enable ? 1u : 0u,
+        .pad = 0u,
+    };
+    out->payload_size = sizeof(param);
+    std::memcpy(out->payload, &param, sizeof(param));
+}
+
+int ResourceManager::handleAdspDolbyBypassChange(bool bypass)
+{
+    int status = 0;
+    pal_stream_type_t streamType;
+    struct pal_device dattr;
+    alignas(pal_param_payload) uint8_t buf[sizeof(pal_param_payload) + kAdspDolbyEnablePayloadSize]{};
+    auto *payload = reinterpret_cast<pal_param_payload *>(buf);
+    buildAdspDolbyEnablePayload(payload, !bypass);
+
+    for (size_t i = 0; i < active_devices.size(); i++) {
+        active_devices[i].first->getDeviceAttributes(&dattr);
+        if (dattr.id == PAL_DEVICE_OUT_SPEAKER) {
+            std::vector<Stream *> activeStreams;
+            getActiveStream_l(activeStreams, active_devices[i].first);
+            for (auto *s : activeStreams) {
+                if (s->getStreamType(&streamType) != 0)
+                    continue;
+                if ((PAL_STREAM_DEEP_BUFFER == streamType) ||
+                    (PAL_STREAM_COMPRESSED == streamType) ||
+                    (PAL_STREAM_PCM_OFFLOAD == streamType) ||
+                    (PAL_STREAM_ULTRA_LOW_LATENCY == streamType) ||
+                    (PAL_STREAM_LOW_LATENCY == streamType)) {
+                    int rc = s->setParameters(PAL_PARAM_ID_MODULE_CONFIG, payload);
+                    PAL_INFO(LOG_TAG, "ADSP Dolby speaker enable=%d stream=%d rc=%d",
+                             !bypass, streamType, rc);
+                }
+            }
+        }
+    }
     return status;
 }
 
